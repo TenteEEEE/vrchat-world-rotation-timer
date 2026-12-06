@@ -12,16 +12,17 @@ Rotation Alert は、交流会や展示回遊のように、参加者が一定�
 
 | 用語 | 意味 | 初期値 |
 | --- | --- | ---: |
+| 初回準備 | 開始操作から第1ローテーションが始まるまでの時間 | 0分 |
 | ローテーション | 参加者が活動する時間 | 15分 |
 | インターバル | ローテーション間の移動・休憩時間 | 2分 |
-| 回数 | ローテーションの回数 | 6回 |
+| 回数 | ローテーションの回数 | 3回 |
 | 予告 | ローテーション終了前の通知 | 3分前 |
-| 開始前カウント | 次のローテーション開始前に外部連携へ送る通知 | 30秒前 |
+| インターバル中の秒読み | 休憩中に次のローテーション開始前の外部通知を送るタイミング | 30秒前 |
 
 スケジュールは次の順に進みます。
 
 ```text
-[ローテーション1] [インターバル] [ローテーション2] ... [ローテーションN]
+[初回準備（0分なら省略）] [ローテーション1] [インターバル] [ローテーション2] ... [ローテーションN]
 ```
 
 最後のローテーションが終わった時点で完了です。最後のローテーションの後にはインターバルを置きません。インターバルを 0 秒にすると、ローテーションを続けて実行できます。
@@ -32,7 +33,7 @@ Rotation Alert は、交流会や展示回遊のように、参加者が一定�
 cycle = rotationSec + intervalSec
 ```
 
-経過時間から現在の状態を求めるときは、まず `cycle` で割ってローテーション番号を求めます。最終ローテーションの活動時間を過ぎていた場合は、インターバルではなく完了状態にします。
+第1ローテーションの開始を経過時間 0 秒とし、その前は初回準備中として扱います。経過時間が 0 秒以上なら `cycle` で割ってローテーション番号を求めます。最終ローテーションの活動時間を過ぎていた場合は、インターバルではなく完了状態にします。
 
 ## 3. 合図と外部イベント
 
@@ -47,7 +48,7 @@ cycle = rotationSec + intervalSec
 
 Warning は `warnSec` が 0 より大きく、ローテーション時間より短い場合だけ発火します。
 
-開始前カウントは、外部連携用のイベントとしてだけ通知します。配列は id 0〜4 に合わせて 5 要素で、id 3（Countdown）は意図的に null クリップのまま無音にします。各音声キューには、クリップ、音量、1〜3 回の繰り返し回数、繰り返し間隔を設定できます。初期の繰り返し間隔は 0.6 秒です。
+インターバル中の秒読みは、外部連携用のイベントとしてだけ通知します。配列は id 0〜4 に合わせて 5 要素で、id 3（Countdown）は意図的に null クリップのまま無音にします。各音声キューには、クリップ、音量、1〜3 回の繰り返し回数、繰り返し間隔を設定できます。初期の繰り返し間隔は 0.6 秒です。
 
 音は `AudioSource.PlayOneShot` で各クライアントだけが再生します。ネットワークイベントで音を鳴らしてはいけません。途中参加者に過去の合図をまとめて鳴らすこともしません。初回検出時は直近 2 秒だけを拾い、それより前のキューは通過済みとして扱います。
 
@@ -66,27 +67,31 @@ OnScheduleChanged
 
 ## 4. 同期と操作
 
-スケジュールの本体は `RotationAlertCore` です。同期モードは Manual とし、同期するのは時刻と設定値だけにします。
+スケジュールの本体は `RotationAlertCore` です。操作パネル上の UdonBehaviour は同じ GameObject を共有するため、同期モードはすべて Manual にそろえます。同期変数を持つのは Core のみです。表示・音声・シェーダー連携の処理は各クライアントで実行します。
 
 ```csharp
 [UdonSynced] public bool running;
 [UdonSynced] public double scheduleStart;
+[UdonSynced] public bool paused;
 [UdonSynced] public double pausedAt;
+[UdonSynced] public int initialPreparationSec;
 [UdonSynced] public int rotationSec;
 [UdonSynced] public int intervalSec;
 [UdonSynced] public int rotationCount;
 [UdonSynced] public int warnSec;
 [UdonSynced] public int revision;
+[UdonSynced] public int runId;
 ```
 
-`scheduleStart` と `pausedAt` は `Networking.GetServerTimeInSeconds()` の値です。`pausedAt` が 0 のときは通常進行、0 より大きいときはその時刻で時間を止めます。`revision` は操作のたびに増やし、表示と音声が変更を検出するために使います。
+開始操作時はサーバー時刻に `initialPreparationSec` を足して `scheduleStart`（第1ローテーションの開始時刻）を設定します。一時停止中は `pausedAt` を現在時刻の代わりに使います。`revision` は同期状態を更新する操作で増やし、`runId` は新しいスケジュールを開始するたびに増やして音声キューの再生履歴を切り替えます。
 
 Inspector には初期値と外部連携先を持たせます。
 
 ```csharp
+public int defaultInitialPreparationMinutes = 0;
 public int defaultRotationMinutes = 15;
 public int defaultIntervalMinutes = 2;
-public int defaultRotationCount = 6;
+public int defaultRotationCount = 3;
 public int defaultWarnMinutes = 3;
 public int preStartSec = 30;
 public UdonBehaviour[] listeners;
@@ -104,24 +109,25 @@ public float GetPhaseLength();
 public int Cycle();
 ```
 
-`GetPhase()` の戻り値は、0 が待機、1 がローテーション、2 がインターバル、3 が完了です。一時停止はフェーズとは別に `IsPaused()` で確認します。
+`GetPhase()` の戻り値は、0 が待機、1 がローテーション、2 がインターバル、3 が完了、4 が初回準備です。一時停止はフェーズとは別に `IsPaused()` で確認します。
 
 操作は public メソッドにし、UI から `SendCustomEvent` で呼び出します。操作前に所有権を取得し、状態を変更して `revision` を増やしたあと、`RequestSerialization()` を呼びます。
 
 | 操作 | 条件 | 動作 |
 | --- | --- | --- |
-| `OpStart` | 待機中または完了後 | 現在時刻から新しいスケジュールを開始 |
+| `OpStart` | 待機中または完了後 | 初回準備から開始。準備 0 分の場合は第1ローテーションを直ちに開始 |
 | `OpPauseResume` | 実行中 | 一時停止、または停止位置から再開 |
 | `OpSkip` | 実行中 | 4 秒以内の 2 回押下で現在のフェーズを終了 |
 | `OpPlusMinute` | 実行中 | 現在のフェーズの残りを 60 秒延長 |
 | `OpMinusMinute` | 実行中 | 現在のフェーズの残りを 60 秒短縮 |
 | `OpResetRequest` | 常時 | 4 秒以内の 2 回押下で待機状態へ戻す |
+| `OpPreparationPlus/Minus` | 待機中 | 初回準備時間を 60 秒単位で変更 |
 | `OpRotationPlus/Minus` | 待機中 | ローテーション時間を 60 秒単位で変更 |
 | `OpIntervalPlus/Minus` | 待機中 | インターバルを 60 秒単位で変更 |
 | `OpCountPlus/Minus` | 待機中 | 回数を 1 回単位で変更 |
 | `OpWarnPlus/Minus` | 待機中 | 予告時間を 60 秒単位で変更 |
 
-設定値の範囲は、ローテーション 60〜3600 秒、インターバル 0〜1800 秒、回数 1〜30 回、予告 0〜`rotationSec - 60` 秒です。実行中は設定変更ボタンを無効にします。
+設定値の範囲は、初回準備 0〜1800 秒、ローテーション 60〜3600 秒、インターバル 0〜1800 秒、回数 1〜30 回、予告 0〜`rotationSec - 60` 秒です。実行中は設定変更ボタンを無効にします。
 
 残り時間の延長・短縮は、現在のフェーズの開始位置を基準に新しい残り時間を計算してから `scheduleStart` を更新します。単純に `scheduleStart` を何度も足し引きすると誤差が蓄積するため、Skip と同じ計算経路を使います。
 
@@ -131,13 +137,13 @@ public int Cycle();
 
 | 表示 | 内容 |
 | --- | --- |
-| `phaseText` | 待機中、ローテーション番号、インターバル、一時停止中、全ローテ終了 |
+| `phaseText` | 待機中、準備中、ローテーション番号、インターバル、一時停止中、全ローテ終了 |
 | `timeText` | 残り時間を `mm:ss` で表示。秒は切り上げ |
 | `subText` | 次の予定、予告、設定の概要、完了メッセージ |
 | `progressFill` | 現在のフェーズの進捗 |
 | `accentImages` | フェーズに応じた色の帯や枠 |
 
-色は、待機中がグレー、ローテーション中がティール、予告中がアンバー、残り 60 秒以内が赤、インターバルがブルー、完了がグリーンです。一時停止中はグレーにし、残り時間を点滅させます。
+色は、待機中がグレー、準備中がラベンダー、ローテーション中がティール、予告中がアンバー、残り 60 秒以内が赤、インターバルがブルー、完了がグリーンです。一時停止中はグレーにし、残り時間を点滅させます。
 
 操作パネルには、開始、一時停止・再開、次へ、±1 分、リセット、ミュート、各設定の ± ボタンを置きます。補助表示板では操作系を省略できます。文字列の更新は 0.1 秒ごとに間引き、色・進捗・点滅は毎フレーム更新します。
 次へボタンは 2 段階確認です。1 回目で 4 秒間だけ操作待ちになり、ラベルを「次へ」から「本当に？」へ変えます。2 回目でスキップし、4 秒を過ぎると何もせずに待ちを解除します。

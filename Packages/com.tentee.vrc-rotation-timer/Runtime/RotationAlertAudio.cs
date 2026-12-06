@@ -5,7 +5,8 @@ namespace RotationAlert
 {
     // Local-only cue player. Never fires over the network; every client derives cues
     // from the same synced schedule and plays them locally so they land in sync.
-    [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
+    // The panel shares a GameObject with the manually synced core. This behaviour has no synced fields.
+    [UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]
     public class RotationAlertAudio : UdonSharpBehaviour
     {
         public RotationAlertCore core;
@@ -26,6 +27,7 @@ namespace RotationAlert
         private const int MaxCuesPerFrame = 32;
 
         private bool armed;
+        private int lastRunId;
         private int lastRevision = int.MinValue;
         private double lastElapsed;
         // Monotonic floor: a cue already played never re-fires when a pause/resume/±1min
@@ -53,7 +55,14 @@ namespace RotationAlert
 
             double elapsed = core.EffectiveElapsed();
 
-            if (!armed || core.revision != lastRevision)
+            bool newRun = lastRunId != core.runId;
+            if (newRun)
+            {
+                lastRunId = core.runId;
+                lastFiredCueTime = -1e9;
+                pendingCount = 0;
+            }
+            if (!armed || newRun || core.revision != lastRevision)
             {
                 lastElapsed = elapsed - Grace;
                 armed = true;
@@ -97,6 +106,7 @@ namespace RotationAlert
 
         private int FindFiringCues(double windowStart, double windowEnd)
         {
+            if (windowEnd < 0.0) return 0; // Initial preparation is silent.
             int cycle = core.Cycle();
             if (cycle <= 0) cycle = 1;
             int count = core.rotationCount;

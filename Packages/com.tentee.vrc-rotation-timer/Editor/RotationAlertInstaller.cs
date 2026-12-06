@@ -13,6 +13,7 @@ using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using VRC.SDK3.Components;
+using VRC.SDKBase;
 using VRC.Udon;
 
 namespace RotationAlertEditor
@@ -102,6 +103,7 @@ namespace RotationAlertEditor
         private const string LabelMuteOn = "ローカル音: ON";
         private const string LabelMuteOff = "ローカル音: OFF";
         private const string LabelSettingsCaption = "設定";
+        private const string LabelSettingPreparation = "準備時間";
         private const string LabelSettingRotation = "ローテ\n時間";
         private const string LabelSettingInterval = "休憩\n時間";
         private const string LabelSettingCount = "ローテ\n回数";
@@ -111,6 +113,7 @@ namespace RotationAlertEditor
 
         // Runtime-composed strings (RotationAlertDisplay), not emitted by the installer itself.
         private const string RuntimeIdle = "待機中";
+        private const string RuntimePreparation = "準備開始 ／ 準備中（一時停止）／ 第1ローテーション開始まで ／ 準備終了 ／ 準備なし";
         private const string RuntimeRotationWord = "ローテーション";
         private const string RuntimeIntervalWord = "インターバル（次: ";
         private const string RuntimeIntervalClose = "）";
@@ -119,18 +122,18 @@ namespace RotationAlertEditor
         private const string RuntimeUntilEnd = "終了まで";
         private const string RuntimeWarnSuffix = "分前";
         private const string RuntimeUntilNextStart = "次のローテ開始まで";
-        private const string RuntimeIdleSummary = "分 × 回 ／ 休憩 分 ／ 予告 分前";
+        private const string RuntimeIdleSummary = "準備なし ／ 15分 × 3回 ／ 休憩 2分 ／ 予告 3分前";
         private const string RuntimeDone = "おつかれさまでした";
-        private const string RuntimeSettingsLine = "ローテ 分 ／ 休憩 分 ／ 回数 ／ 予告 分前";
+        private const string RuntimeSettingsLine = "準備なし ／ ローテ 15分 ／ 休憩 2分 ／ 回数 3 ／ 予告 3分前";
 
         private static readonly string[] AllLabelStrings =
         {
             LabelStart, LabelPause, LabelResume, LabelSkip, LabelPlusMinute, LabelMinusMinute,
             LabelSkipArmed,
             LabelReset, LabelResetArmed, LabelMuteOn, LabelMuteOff, LabelSettingsCaption,
-            LabelSettingRotation, LabelSettingInterval, LabelSettingCount, LabelSettingWarn,
+            LabelSettingPreparation, LabelSettingRotation, LabelSettingInterval, LabelSettingCount, LabelSettingWarn,
             LabelMinusGlyph, LabelPlusGlyph,
-            RuntimeIdle, RuntimeRotationWord, RuntimeIntervalWord, RuntimeIntervalClose,
+            RuntimeIdle, RuntimePreparation, RuntimeRotationWord, RuntimeIntervalWord, RuntimeIntervalClose,
             RuntimePausedSuffix, RuntimeAllFinished, RuntimeUntilEnd, RuntimeWarnSuffix,
             RuntimeUntilNextStart, RuntimeIdleSummary, RuntimeDone, RuntimeSettingsLine,
         };
@@ -483,6 +486,13 @@ namespace RotationAlertEditor
 
             GameObject root = new GameObject(PanelBuildRootName);
 
+            RotationAlertCore coreProxy = root.AddUdonSharpComponent<RotationAlertCore>();
+            RotationAlertAudio audioProxy = root.AddUdonSharpComponent<RotationAlertAudio>();
+            RotationAlertDisplay displayProxy = root.AddUdonSharpComponent<RotationAlertDisplay>();
+            RotationAlertShaderBridge bridgeProxy = root.AddUdonSharpComponent<RotationAlertShaderBridge>();
+            bridgeProxy.core = coreProxy;
+            SetManualSync(root);
+
             AudioSource audioSource = root.AddComponent<AudioSource>();
             audioSource.spatialBlend = 0f;
             audioSource.playOnAwake = false;
@@ -490,12 +500,6 @@ namespace RotationAlertEditor
             audioSource.loop = false;
             VRCSpatialAudioSource spatial = root.AddComponent<VRCSpatialAudioSource>();
             spatial.EnableSpatialization = false;
-
-            RotationAlertCore coreProxy = root.AddUdonSharpComponent<RotationAlertCore>();
-            RotationAlertAudio audioProxy = root.AddUdonSharpComponent<RotationAlertAudio>();
-            RotationAlertDisplay displayProxy = root.AddUdonSharpComponent<RotationAlertDisplay>();
-            RotationAlertShaderBridge bridgeProxy = root.AddUdonSharpComponent<RotationAlertShaderBridge>();
-            bridgeProxy.core = coreProxy;
 
             UdonBehaviour coreBacking = UdonSharpEditorUtility.GetBackingUdonBehaviour(coreProxy);
             UdonBehaviour audioBacking = UdonSharpEditorUtility.GetBackingUdonBehaviour(audioProxy);
@@ -539,7 +543,7 @@ namespace RotationAlertEditor
             AddClickListener(muteButton, audioBacking);
 
             // timeText (120pt centered at (0, 95) size 600x140)
-            TMP_Text timeText = CreateText(canvas.transform, "Time Text", "00:00", 120f,
+            TMP_Text timeText = CreateText(canvas.transform, "Time Text", "15:00", 120f,
                 new Vector2(600f, 140f), new Vector2(0f, 95f), TokenText, TextAlignmentOptions.Center, font, false, false);
 
             // progress track (640x16 at (0, 10) dark) + fill child (teal, Filled Horizontal)
@@ -609,16 +613,18 @@ namespace RotationAlertEditor
             TMP_Text settingsText = CreateText(canvas.transform, "Settings Text", RuntimeSettingsLine, 18f,
                 new Vector2(600f, 26f), new Vector2(30f, -140f), TokenMuted, TextAlignmentOptions.Center, font, false, false);
 
-            // setting row at y=-185: four groups at x=-255,-85,85,255
-            Button[] settingButtons = new Button[8];
-            settingButtons[0] = CreateSettingGroup(canvas.transform, -255f, -185f, LabelSettingRotation,
-                coreBacking, "OpRotationMinus", "OpRotationPlus", audioBacking, font, out settingButtons[1]);
-            settingButtons[2] = CreateSettingGroup(canvas.transform, -85f, -185f, LabelSettingInterval,
-                coreBacking, "OpIntervalMinus", "OpIntervalPlus", audioBacking, font, out settingButtons[3]);
-            settingButtons[4] = CreateSettingGroup(canvas.transform, 85f, -185f, LabelSettingCount,
-                coreBacking, "OpCountMinus", "OpCountPlus", audioBacking, font, out settingButtons[5]);
-            settingButtons[6] = CreateSettingGroup(canvas.transform, 255f, -185f, LabelSettingWarn,
-                coreBacking, "OpWarnMinus", "OpWarnPlus", audioBacking, font, out settingButtons[7]);
+            // Five setting groups with labels above the 44px buttons.
+            Button[] settingButtons = new Button[10];
+            settingButtons[0] = CreateSettingGroup(canvas.transform, -272f, -200f, LabelSettingPreparation,
+                coreBacking, "OpPreparationMinus", "OpPreparationPlus", audioBacking, font, out settingButtons[1], objectLabel: "初回準備");
+            settingButtons[2] = CreateSettingGroup(canvas.transform, -136f, -200f, LabelSettingRotation,
+                coreBacking, "OpRotationMinus", "OpRotationPlus", audioBacking, font, out settingButtons[3]);
+            settingButtons[4] = CreateSettingGroup(canvas.transform, 0f, -200f, LabelSettingInterval,
+                coreBacking, "OpIntervalMinus", "OpIntervalPlus", audioBacking, font, out settingButtons[5]);
+            settingButtons[6] = CreateSettingGroup(canvas.transform, 136f, -200f, LabelSettingCount,
+                coreBacking, "OpCountMinus", "OpCountPlus", audioBacking, font, out settingButtons[7]);
+            settingButtons[8] = CreateSettingGroup(canvas.transform, 272f, -200f, LabelSettingWarn,
+                coreBacking, "OpWarnMinus", "OpWarnPlus", audioBacking, font, out settingButtons[9]);
 
             displayProxy.core = coreProxy;
             displayProxy.alertAudio = audioProxy;
@@ -626,6 +632,7 @@ namespace RotationAlertEditor
             displayProxy.timeText = (TextMeshProUGUI)timeText;
             displayProxy.subText = (TextMeshProUGUI)subText;
             displayProxy.settingsText = (TextMeshProUGUI)settingsText;
+            displayProxy.startButtonLabel = startButton.GetComponentInChildren<TextMeshProUGUI>();
             displayProxy.pauseButtonLabel = (TextMeshProUGUI)pauseLabel;
             displayProxy.skipButtonLabel = (TextMeshProUGUI)skipLabel;
             displayProxy.resetButtonLabel = (TextMeshProUGUI)resetLabel;
@@ -651,25 +658,42 @@ namespace RotationAlertEditor
 
             root.name = "RotationAlert Panel";
             PrefabUtility.SaveAsPrefabAsset(root, PanelPrefabPath);
-            Object.DestroyImmediate(root);
+            DestroyBuildRootAfterSetup(root);
+        }
+
+        private static void SetManualSync(GameObject root)
+        {
+            foreach (UdonBehaviour behaviour in root.GetComponents<UdonBehaviour>())
+                behaviour.SyncMethod = Networking.SyncType.Manual;
+        }
+
+        private static void DestroyBuildRootAfterSetup(GameObject root)
+        {
+            // UdonSharp's delayed setup needs the backing behaviours until the next editor tick.
+            EditorApplication.delayCall += () =>
+            {
+                if (root != null) Object.DestroyImmediate(root);
+            };
         }
 
         // Builds one "-"/"+" pair plus its label, wired to core/audio, returns the minus Button
-        // and hands back the plus Button via out-parameter (keeps the eight-button call sites short).
+        // and hands back the plus Button via out-parameter.
         private static Button CreateSettingGroup(Transform parent, float groupCenterX, float y, string label,
             UdonBehaviour coreBacking, string minusEvent, string plusEvent, UdonBehaviour audioBacking,
-            TMP_FontAsset font, out Button plusButton)
+            TMP_FontAsset font, out Button plusButton, string objectLabel = null)
         {
-            CreateText(parent, label + " Label", label, 18f, new Vector2(60f, 30f),
-                new Vector2(groupCenterX - 50f, y), TokenText, TextAlignmentOptions.Center, font, false, false);
+            objectLabel = objectLabel ?? label;
+            // Keep the existing GameObject names so prefab instance overrides still match.
+            CreateText(parent, objectLabel + " Label", label.Replace("\n", ""), 17f, new Vector2(128f, 22f),
+                new Vector2(groupCenterX, y + 34f), TokenText, TextAlignmentOptions.Center, font, false, false);
 
-            Button minusButton = CreateButtonVisual(parent, label + " Minus Button", LabelMinusGlyph,
-                new Vector2(44f, 44f), new Vector2(groupCenterX + 4f, y), TokenSurface, font, 22f);
+            Button minusButton = CreateButtonVisual(parent, objectLabel + " Minus Button", LabelMinusGlyph,
+                new Vector2(44f, 44f), new Vector2(groupCenterX - 26f, y), TokenSurface, font, 22f);
             AddOpListener(minusButton, coreBacking, minusEvent);
             AddClickListener(minusButton, audioBacking);
 
-            plusButton = CreateButtonVisual(parent, label + " Plus Button", LabelPlusGlyph,
-                new Vector2(44f, 44f), new Vector2(groupCenterX + 54f, y), TokenSurface, font, 22f);
+            plusButton = CreateButtonVisual(parent, objectLabel + " Plus Button", LabelPlusGlyph,
+                new Vector2(44f, 44f), new Vector2(groupCenterX + 26f, y), TokenSurface, font, 22f);
             AddOpListener(plusButton, coreBacking, plusEvent);
             AddClickListener(plusButton, audioBacking);
 
@@ -686,6 +710,7 @@ namespace RotationAlertEditor
 
             GameObject root = new GameObject(DisplayBuildRootName);
             RotationAlertDisplay displayProxy = root.AddUdonSharpComponent<RotationAlertDisplay>();
+            SetManualSync(root);
 
             Canvas canvas = CreateCanvas(root.transform, "Canvas", new Vector2(720f, 300f));
             CreateImage(canvas.transform, "Background", new Vector2(720f, 300f), Vector2.zero, TokenBackground, false);
@@ -713,7 +738,7 @@ namespace RotationAlertEditor
             progressFill.color = TokenIdle;
             progressFill.raycastTarget = false;
 
-            TMP_Text subText = CreateText(canvas.transform, "Sub Text", RuntimeIdleSummary, 18f,
+            TMP_Text subText = CreateText(canvas.transform, "Sub Text", "", 18f,
                 new Vector2(640f, 28f), new Vector2(0f, -95f), TokenMuted, TextAlignmentOptions.Center, font, false, false);
 
             displayProxy.core = null;
@@ -743,7 +768,7 @@ namespace RotationAlertEditor
 
             root.name = "RotationAlert Display";
             PrefabUtility.SaveAsPrefabAsset(root, DisplayPrefabPath);
-            Object.DestroyImmediate(root);
+            DestroyBuildRootAfterSetup(root);
         }
 
         private static void DestroyLeftoverBuildRoot(string name)

@@ -9,18 +9,24 @@ namespace RotationAlert
     [UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]
     public class RotationAlertCore : UdonSharpBehaviour
     {
+        public const int PreparationPhase = 4;
+        private const int MaxPreparationMinutes = 30;
+
         // --- synced fields ---
         [UdonSynced] public bool running;
-        [UdonSynced] public double scheduleStart;
+        [UdonSynced] public double scheduleStart; // First rotation begins at this server time.
         [UdonSynced] public bool paused;
         [UdonSynced] public double pausedAt;
+        [UdonSynced, HideInInspector] public int initialPreparationSec;
         [UdonSynced] public int rotationSec;
         [UdonSynced] public int intervalSec;
         [UdonSynced] public int rotationCount;
         [UdonSynced] public int warnSec;
         [UdonSynced] public int revision;
+        [UdonSynced, HideInInspector] public int runId;
 
         // --- inspector defaults (not synced) ---
+        public int defaultInitialPreparationMinutes = 0;
         public int defaultRotationMinutes = 15;
         public int defaultIntervalMinutes = 2;
         public int defaultRotationCount = 3;
@@ -37,6 +43,7 @@ namespace RotationAlert
             // Only the owner seeds the knobs from the inspector defaults. A late joiner must not
             // overwrite synced values that may already have arrived before Start ran.
             if (!Networking.IsOwner(gameObject)) return;
+            initialPreparationSec = ClampInt(defaultInitialPreparationMinutes, 0, MaxPreparationMinutes) * 60;
             rotationSec = ClampInt(defaultRotationMinutes * 60, 60, 3600);
             intervalSec = ClampInt(defaultIntervalMinutes * 60, 0, 1800);
             rotationCount = ClampInt(defaultRotationCount, 1, 30);
@@ -54,6 +61,7 @@ namespace RotationAlert
         private int PhaseFor(double elapsed)
         {
             if (!running) return 0; // Idle
+            if (elapsed < 0) return PreparationPhase;
             int cycle = Cycle();
             int idx = (int)System.Math.Floor(elapsed / cycle);
             double within = elapsed - idx * (double)cycle;
@@ -65,7 +73,8 @@ namespace RotationAlert
 
         private float RemainingFor(double elapsed, int phase)
         {
-            if (phase == 0) return rotationSec; // Idle
+            if (phase == 0) return initialPreparationSec > 0 ? initialPreparationSec : rotationSec; // Idle
+            if (phase == PreparationPhase) return (float)-elapsed;
             if (phase == 3) return 0f; // Finished
             int cycle = Cycle();
             int idx = (int)System.Math.Floor(elapsed / cycle);
@@ -76,7 +85,8 @@ namespace RotationAlert
 
         private float PhaseLengthFor(int phase)
         {
-            if (phase == 0) return rotationSec; // Idle
+            if (phase == 0) return initialPreparationSec > 0 ? initialPreparationSec : rotationSec; // Idle
+            if (phase == PreparationPhase) return initialPreparationSec;
             if (phase == 3) return 1f; // Finished (avoid 0-length)
             if (phase == 1) return rotationSec;
             return Cycle() - rotationSec; // Interval length == intervalSec
@@ -84,7 +94,7 @@ namespace RotationAlert
 
         private int RotationIndexFor(double elapsed, int phase)
         {
-            if (phase == 0) return 0; // Idle
+            if (phase == 0 || phase == PreparationPhase) return 0;
             if (phase == 3) return rotationCount; // Finished
             int cycle = Cycle();
             int idx = (int)System.Math.Floor(elapsed / cycle);
@@ -94,6 +104,7 @@ namespace RotationAlert
         // elapsed value (measured from scheduleStart) at which the given phase began.
         private double PhaseStartElapsedFor(double elapsed, int phase)
         {
+            if (phase == PreparationPhase) return -initialPreparationSec;
             int cycle = Cycle();
             int idx = (int)System.Math.Floor(elapsed / cycle);
             double phaseStartElapsed = idx * (double)cycle;
@@ -110,7 +121,16 @@ namespace RotationAlert
         {
             if (!running) return 0;
             double now = paused ? pausedAt : Networking.GetServerTimeInSeconds();
-            return now - scheduleStart;
+            return ElapsedAt(now);
+        }
+
+        private double ElapsedAt(double anchor)
+        {
+            if (!running) return 0;
+            double elapsed = anchor - scheduleStart;
+            double earliest = -initialPreparationSec;
+            // Keep the pre-start phase within its configured length if client clocks differ slightly.
+            return elapsed < earliest ? earliest : elapsed;
         }
 
         public int Cycle()
@@ -183,14 +203,17 @@ namespace RotationAlert
         public void OpStart()
         {
             double now = Networking.GetServerTimeInSeconds();
-            double elapsed = running ? (paused ? pausedAt : now) - scheduleStart : 0;
+            double elapsed = ElapsedAt(paused ? pausedAt : now);
             int phase = PhaseFor(elapsed);
             if (running && phase != 3) return;
             TakeOwnership();
-            scheduleStart = now;
+            scheduleStart = now + initialPreparationSec;
             paused = false;
             pausedAt = 0;
             running = true;
+            resetArmedUntil = -1f;
+            skipArmedUntil = -1f;
+            runId++;
             revision++;
             RequestSerialization();
         }
@@ -199,7 +222,7 @@ namespace RotationAlert
         {
             double now = Networking.GetServerTimeInSeconds();
             double anchor = paused ? pausedAt : now;
-            double elapsed = running ? anchor - scheduleStart : 0;
+            double elapsed = ElapsedAt(anchor);
             int phase = PhaseFor(elapsed);
             if (!running || phase == 3) return;
             TakeOwnership();
@@ -222,7 +245,7 @@ namespace RotationAlert
         {
             double now = Networking.GetServerTimeInSeconds();
             double anchor = paused ? pausedAt : now;
-            double elapsed = running ? anchor - scheduleStart : 0;
+            double elapsed = ElapsedAt(anchor);
             int phase = PhaseFor(elapsed);
             if (!running || phase == 3) return;
             if (!IsSkipArmed())
@@ -243,7 +266,7 @@ namespace RotationAlert
         {
             double now = Networking.GetServerTimeInSeconds();
             double anchor = paused ? pausedAt : now;
-            double elapsed = running ? anchor - scheduleStart : 0;
+            double elapsed = ElapsedAt(anchor);
             int phase = PhaseFor(elapsed);
             if (!running || phase == 3) return;
             TakeOwnership();
@@ -261,7 +284,7 @@ namespace RotationAlert
         {
             double now = Networking.GetServerTimeInSeconds();
             double anchor = paused ? pausedAt : now;
-            double elapsed = running ? anchor - scheduleStart : 0;
+            double elapsed = ElapsedAt(anchor);
             int phase = PhaseFor(elapsed);
             if (!running || phase == 3) return;
             TakeOwnership();
@@ -283,6 +306,7 @@ namespace RotationAlert
                 paused = false;
                 pausedAt = 0;
                 resetArmedUntil = -1f;
+                skipArmedUntil = -1f;
                 revision++;
                 RequestSerialization();
             }
@@ -290,6 +314,27 @@ namespace RotationAlert
             {
                 resetArmedUntil = Time.time + 4f;
             }
+        }
+
+        public void OpPreparationPlus()
+        {
+            AdjustPreparation(60);
+        }
+
+        public void OpPreparationMinus()
+        {
+            AdjustPreparation(-60);
+        }
+
+        private void AdjustPreparation(int seconds)
+        {
+            if (running) return;
+            int next = ClampInt(initialPreparationSec + seconds, 0, MaxPreparationMinutes * 60);
+            if (next == initialPreparationSec) return;
+            TakeOwnership();
+            initialPreparationSec = next;
+            revision++;
+            RequestSerialization();
         }
 
         public void OpRotationPlus()

@@ -26,9 +26,15 @@ The package includes generated program assets and prefabs, so installation does 
 Unity's immutable PackageCache. `Build Prefabs` is available under the same menu for a writable,
 embedded package or the upstream `Assets/RotationAlert` authoring copy.
 
+## Preparation time and Inspector
+
+Set the preparation time on the panel's `RotationAlertCore` or use the panel's controls while idle. The range is 0–30 minutes and the default is 0, which starts the first rotation immediately. The panel and monitor show the preparation countdown. The start chime plays when the first rotation begins.
+
+The component Inspectors support Japanese and English. Open **Advanced** for integrations, fine audio controls, and internal references.
+
 ## Features
 
-- Rotation, interval, count, and warning-minute controls.
+- Preparation, rotation, interval, count, and warning-minute controls.
 - Start, pause/resume, extend, shorten, and two-step confirmation for skip and reset.
 - Local-only audio with per-cue clips, volume, repeat count, and mute control. A dedicated cue
   plays when the whole schedule finishes.

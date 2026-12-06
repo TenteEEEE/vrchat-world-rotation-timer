@@ -7,7 +7,8 @@ using VRC.SDKBase;
 namespace RotationAlert
 {
     // Local-only presentation. No sync. Any number of these can point at one Core.
-    [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
+    // The panel shares a GameObject with the manually synced core. This behaviour has no synced fields.
+    [UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]
     public class RotationAlertDisplay : UdonSharpBehaviour
     {
         public RotationAlertCore core;
@@ -17,6 +18,7 @@ namespace RotationAlert
         public TextMeshProUGUI timeText;
         public TextMeshProUGUI subText;
         public TextMeshProUGUI settingsText;
+        public TextMeshProUGUI startButtonLabel;
         public TextMeshProUGUI pauseButtonLabel;
         public TextMeshProUGUI skipButtonLabel;
         public TextMeshProUGUI resetButtonLabel;
@@ -38,6 +40,7 @@ namespace RotationAlert
         private Color ColorRotation() { return new Color(0x2E / 255f, 0xD3 / 255f, 0xC6 / 255f); }
         private Color ColorWarn() { return new Color(0xF4 / 255f, 0xB9 / 255f, 0x42 / 255f); }
         private Color ColorDanger() { return new Color(0xE0 / 255f, 0x5A / 255f, 0x4E / 255f); }
+        private Color ColorPreparation() { return new Color(0xBA / 255f, 0xA2 / 255f, 0xFF / 255f); }
         private Color ColorInterval() { return new Color(0x4C / 255f, 0x8D / 255f, 0xFF / 255f); }
         private Color ColorFinished() { return new Color(0x3C / 255f, 0xC4 / 255f, 0x6B / 255f); }
 
@@ -51,6 +54,7 @@ namespace RotationAlert
         private string cachedTimeText = "";
         private string cachedSubText = "";
         private string cachedSettingsText = "";
+        private string cachedStartLabel = "";
         private string cachedPauseLabel = "";
         private string cachedSkipLabel = "";
         private string cachedResetLabel = "";
@@ -77,8 +81,9 @@ namespace RotationAlert
                 UpdateTimeText(phase, remaining);
                 UpdateSubText(phase);
                 UpdateSettingsText();
+                UpdateStartLabel();
                 UpdatePauseLabel(paused);
-                UpdateSkipLabel();
+                UpdateSkipLabel(phase);
                 UpdateResetLabel();
                 UpdateMuteLabel();
             }
@@ -91,7 +96,11 @@ namespace RotationAlert
         private void UpdatePhaseText(int phase, bool paused)
         {
             string text;
-            if (paused)
+            if (phase == RotationAlertCore.PreparationPhase)
+            {
+                text = paused ? "準備中（一時停止）" : "準備中";
+            }
+            else if (paused)
             {
                 text = "一時停止中";
             }
@@ -134,7 +143,11 @@ namespace RotationAlert
             string text;
             if (phase == 0)
             {
-                text = (core.rotationSec / 60) + "分 × " + core.rotationCount + "回 ／ 休憩 " + (core.intervalSec / 60) + "分 ／ 予告 " + (core.warnSec / 60) + "分前";
+                text = PreparationSetting() + " ／ " + (core.rotationSec / 60) + "分 × " + core.rotationCount + "回 ／ 休憩 " + (core.intervalSec / 60) + "分 ／ 予告 " + (core.warnSec / 60) + "分前";
+            }
+            else if (phase == RotationAlertCore.PreparationPhase)
+            {
+                text = "第1ローテーション開始まで";
             }
             else if (phase == 1)
             {
@@ -154,12 +167,27 @@ namespace RotationAlert
             if (subText != null) subText.text = text;
         }
 
+        private string PreparationSetting()
+        {
+            if (core.initialPreparationSec == 0) return "準備なし";
+            return "準備 " + (core.initialPreparationSec / 60) + "分";
+        }
+
         private void UpdateSettingsText()
         {
-            string text = "ローテ " + (core.rotationSec / 60) + "分 ／ 休憩 " + (core.intervalSec / 60) + "分 ／ 回数 " + core.rotationCount + " ／ 予告 " + (core.warnSec / 60) + "分前";
+            if (settingsText == null) return;
+            string text = PreparationSetting() + " ／ ローテ " + (core.rotationSec / 60) + "分 ／ 休憩 " + (core.intervalSec / 60) + "分 ／ 回数 " + core.rotationCount + " ／ 予告 " + (core.warnSec / 60) + "分前";
             if (text == cachedSettingsText) return;
             cachedSettingsText = text;
             if (settingsText != null) settingsText.text = text;
+        }
+
+        private void UpdateStartLabel()
+        {
+            string text = core.initialPreparationSec > 0 ? "準備開始" : "開始";
+            if (text == cachedStartLabel) return;
+            cachedStartLabel = text;
+            if (startButtonLabel != null) startButtonLabel.text = text;
         }
 
         private void UpdatePauseLabel(bool paused)
@@ -170,9 +198,10 @@ namespace RotationAlert
             if (pauseButtonLabel != null) pauseButtonLabel.text = text;
         }
 
-        private void UpdateSkipLabel()
+        private void UpdateSkipLabel(int phase)
         {
-            string text = core.IsSkipArmed() ? "本当に？" : "次へ";
+            string text = phase == RotationAlertCore.PreparationPhase ? "準備終了" : "次へ";
+            if (core.IsSkipArmed()) text = "本当に？";
             if (text == cachedSkipLabel) return;
             cachedSkipLabel = text;
             if (skipButtonLabel != null) skipButtonLabel.text = text;
@@ -231,6 +260,10 @@ namespace RotationAlert
             else if (phase == 0)
             {
                 color = ColorIdle();
+            }
+            else if (phase == RotationAlertCore.PreparationPhase)
+            {
+                color = ColorPreparation();
             }
             else if (phase == 1)
             {

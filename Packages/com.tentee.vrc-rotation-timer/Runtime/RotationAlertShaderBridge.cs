@@ -8,12 +8,13 @@ namespace RotationAlert
     // is required by VRChat) so shaders on avatars in this instance can render the countdown.
     // Local only: every client derives the same values from the synced schedule.
     //
-    //   _UdonRotAlertState = (remaining sec, phase 0..3, rotation index 1-based, rotation count)
+    //   _UdonRotAlertState = (remaining sec, phase 0..4 (4 = preparation), rotation index (0 before rotation 1), rotation count)
     //   _UdonRotAlertFlags = (paused 0/1, warn sec, phase length sec, heartbeat = timeSinceLevelLoad)
     //
     // Global shader values outlive the world, so the heartbeat lets a shader hide itself once the
     // wearer has moved on: compare against _Time.y (also seconds since level load).
-    [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
+    // The panel shares a GameObject with the manually synced core. This behaviour has no synced fields.
+    [UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]
     public class RotationAlertShaderBridge : UdonSharpBehaviour
     {
         public RotationAlertCore core;

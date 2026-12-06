@@ -124,7 +124,7 @@ namespace RotationAlertEditor
             navigation.mode = Navigation.Mode.None;
             button.navigation = navigation;
 
-            CreateText(buttonObject.transform, "Label", label, fontSize, size, Vector2.zero,
+            CreateText(buttonObject.transform, name + " Label", label, fontSize, size, Vector2.zero,
                 TokenText, TextAlignmentOptions.Center, font, false, false);
             return button;
         }
